@@ -130,7 +130,16 @@ function DashboardInner() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ slides: content.carouselSlides, postId: post.id }),
-        }).catch(() => showToast('Warning: Python service offline — images skipped'))
+        }).catch(() => showToast('Image generation failed. Try again.'))
+      }
+
+      if (postType === 'single') {
+        showToast('Generating post image...')
+        fetch('/api/generate-post', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic, caption: content.caption, postId: post.id }),
+        }).catch(() => showToast('Image generation failed. Try again.'))
       }
 
       showToast('Post scheduled successfully!')

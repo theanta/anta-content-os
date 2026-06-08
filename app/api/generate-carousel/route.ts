@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateCarouselImages } from '@/lib/scraper-client'
+import { renderAndUploadSlides } from '@/lib/renderer'
 import { CarouselSlide } from '@/types'
 
 export async function POST(req: NextRequest) {
@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const imageUrls = await generateCarouselImages(slides, postId)
+    const imageUrls = await renderAndUploadSlides(slides, postId)
 
     const updatedSlides = slides.map((slide, i) => ({
       ...slide,
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Unknown error' },
-      { status: 503 }
+      { status: 500 }
     )
   }
 }
