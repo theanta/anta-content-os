@@ -4,6 +4,7 @@ from io import BytesIO
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from PIL import Image, ImageDraw, ImageFont
 from supabase import create_client, Client
@@ -145,8 +146,14 @@ def generate_carousel(req: GenerateRequest) -> dict[str, Any]:
         except Exception as exc:
             errors.append({"slideNumber": slide.slideNumber, "error": str(exc)})
 
-    return {
-        "success": len(errors) == 0,
-        "imageUrls": image_urls,
-        **({"errors": errors} if errors else {}),
-    }
+    if errors:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "imageUrls": image_urls,
+                "errors": errors,
+            },
+        )
+
+    return {"success": True, "imageUrls": image_urls}

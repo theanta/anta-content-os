@@ -3,8 +3,18 @@ import Groq from 'groq-sdk'
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
 
+const CACHE_TTL_MS = 10 * 60 * 1000
+
+// Cache keyed by summary string — avoids re-calling Groq when posts haven't changed
+const cache = new Map<string, { insight: string; at: number }>()
+
 export async function POST(req: NextRequest) {
   const { summary } = await req.json()
+
+  const hit = cache.get(summary)
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return NextResponse.json({ insight: hit.insight })
+  }
 
   try {
     const response = await groq.chat.completions.create({
@@ -17,7 +27,9 @@ export async function POST(req: NextRequest) {
       ],
     })
 
-    return NextResponse.json({ insight: response.choices[0].message.content })
+    const insight = response.choices[0].message.content ?? ''
+    cache.set(summary, { insight, at: Date.now() })
+    return NextResponse.json({ insight })
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 })
   }

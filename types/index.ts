@@ -1,4 +1,6 @@
-export type PostType = 'carousel' | 'reel' | 'single'
+export type Platform = 'instagram' | 'linkedin'
+
+export type PostType = 'carousel' | 'reel' | 'single' | 'text_post' | 'article'
 
 export type PostStatus = 'draft' | 'approved' | 'scheduled' | 'posted'
 
@@ -17,6 +19,7 @@ export interface Post {
   carouselSlides: CarouselSlide[]
   reelScript: string
   postType: PostType
+  platform: Platform
   status: PostStatus
   scheduledAt: Date | null
   postedAt: Date | null
@@ -44,6 +47,7 @@ export interface ContentSuggestion {
   recommendedPostType: PostType
   hookSentence: string
   relevanceScore: number
+  platform?: Platform
 }
 
 export interface GeneratedContent {
@@ -52,4 +56,5 @@ export interface GeneratedContent {
   carouselSlides: CarouselSlide[]
   reelScript: string
   postType: PostType
+  platform: Platform
 }

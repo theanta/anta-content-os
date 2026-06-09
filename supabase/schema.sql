@@ -5,7 +5,8 @@ CREATE TABLE posts (
   hashtags text[],
   carousel_slides jsonb default '[]',
   reel_script text,
-  post_type text check (post_type in ('carousel','reel','single')),
+  post_type text check (post_type in ('carousel','reel','single','text_post','article')),
+  platform text default 'instagram' check (platform in ('instagram','linkedin')),
   status text default 'draft' check (status in ('draft','approved','scheduled','posted')),
   scheduled_at timestamptz,
   posted_at timestamptz,
@@ -26,3 +27,8 @@ CREATE TABLE trends (
   raw_data jsonb,
   fetched_at timestamptz default now()
 );
+
+-- Migration: run this if the tables already exist
+-- ALTER TABLE posts ADD COLUMN IF NOT EXISTS platform text default 'instagram' check (platform in ('instagram','linkedin'));
+-- ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_post_type_check;
+-- ALTER TABLE posts ADD CONSTRAINT posts_post_type_check CHECK (post_type in ('carousel','reel','single','text_post','article'));

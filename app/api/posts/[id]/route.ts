@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 
+const PATCHABLE_FIELDS = new Set([
+  'topic', 'caption', 'hashtags', 'post_type', 'platform', 'status',
+  'scheduled_at', 'image_urls', 'reel_script', 'slides',
+  'saves', 'reach', 'follows_gained',
+])
+
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   const { data, error } = await supabaseAdmin
     .from('posts')
@@ -13,11 +19,20 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  const body = await req.json()
+  const body: Record<string, unknown> = await req.json()
+
+  const update: Record<string, unknown> = {}
+  for (const key of Object.keys(body)) {
+    if (PATCHABLE_FIELDS.has(key)) update[key] = body[key]
+  }
+
+  if (Object.keys(update).length === 0) {
+    return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 })
+  }
 
   const { data, error } = await supabaseAdmin
     .from('posts')
-    .update(body)
+    .update(update)
     .eq('id', params.id)
     .select()
     .single()

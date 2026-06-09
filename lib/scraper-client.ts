@@ -49,6 +49,22 @@ export async function fetchAllTrends(): Promise<{
   }
 }
 
+export async function fetchLinkedInTrends(): Promise<{
+  trends: Trend[]
+  suggestions: ContentSuggestion[]
+}> {
+  try {
+    const res = await fetch(`${BASE_URL}/analyzer/linkedin-pipeline`, {
+      headers: { 'x-service-secret': SECRET },
+    })
+    if (!res.ok) unreachable()
+    return await res.json()
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('scraper service')) throw err
+    unreachable()
+  }
+}
+
 export async function checkScraperHealth(): Promise<boolean> {
   try {
     const controller = new AbortController()

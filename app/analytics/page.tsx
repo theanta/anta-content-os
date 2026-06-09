@@ -1,10 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { format } from 'date-fns'
 import { LayoutGrid, Video, Image, RefreshCw } from 'lucide-react'
 import { Post, PostType } from '@/types'
-import Groq from 'groq-sdk'
 
 const TYPE_ICONS: Record<PostType, React.ReactNode> = {
   carousel: <LayoutGrid size={14} />,
@@ -50,19 +49,21 @@ function StatCard({ label, value }: { label: string; value: string | number }) {
   )
 }
 
+function SkeletonBlock({ className }: { className?: string }) {
+  return <div className={`bg-anta-highlight animate-pulse rounded ${className}`} />
+}
+
 export default function AnalyticsPage() {
-  const [posts, setPosts] = useState<Post[]>([])
   const [stats, setStats] = useState<Stats | null>(null)
   const [insight, setInsight] = useState<string>('')
+  const [insightLoading, setInsightLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [lastSynced, setLastSynced] = useState<Date | null>(null)
+  const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null)
 
-  async function loadPosts() {
-    const res = await fetch('/api/posts')
-    const raw: Record<string, unknown>[] = await res.json()
-    const mapped = raw.map(mapDbPost)
-    setPosts(mapped)
-    computeStats(mapped)
+  function showToast(msg: string, error = false) {
+    setToast({ msg, error })
+    setTimeout(() => setToast(null), 4000)
   }
 
   function computeStats(data: Post[]) {
@@ -89,11 +90,12 @@ export default function AnalyticsPage() {
     setStats({ totalPosts, totalReach, totalSaves, avgSaves, topPosts, typeBreakdown })
   }
 
-  async function fetchInsight(data: Post[]) {
+  const fetchInsight = useCallback(async (data: Post[]) => {
     if (data.length === 0) {
       setInsight('No posts yet. Start generating content to see AI insights here.')
       return
     }
+    setInsightLoading(true)
     try {
       const summary = data
         .slice(0, 10)
@@ -105,43 +107,62 @@ export default function AnalyticsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ summary }),
       })
+      if (!res.ok) throw new Error('Insight API error')
       const json = await res.json()
       setInsight(json.insight ?? '')
     } catch {
-      setInsight('Could not generate insight at this time.')
+      showToast('Could not load AI insight. Try refreshing.', true)
+    } finally {
+      setInsightLoading(false)
     }
+  }, [])
+
+  async function loadPosts(): Promise<Post[]> {
+    const res = await fetch('/api/posts')
+    if (!res.ok) throw new Error('Failed to load posts')
+    const raw: Record<string, unknown>[] = await res.json()
+    const mapped = raw.map(mapDbPost)
+    computeStats(mapped)
+    return mapped
   }
 
   useEffect(() => {
-    loadPosts().then(() => {
-      fetchInsight(posts)
-    })
+    loadPosts()
+      .then((mapped) => fetchInsight(mapped))
+      .catch(() => showToast('Failed to load analytics data.', true))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  useEffect(() => {
-    if (posts.length > 0) fetchInsight(posts)
-  }, [posts])
 
   async function handleSync() {
     setSyncing(true)
-    await fetch('/api/sync-analytics', { method: 'POST' })
-    setLastSynced(new Date())
-    await loadPosts()
-    setSyncing(false)
-  }
-
-  if (!stats) {
-    return (
-      <div className="space-y-4">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="h-24 bg-anta-highlight animate-pulse rounded" />
-        ))}
-      </div>
-    )
+    try {
+      await fetch('/api/sync-analytics', { method: 'POST' })
+      setLastSynced(new Date())
+      const mapped = await loadPosts()
+      await fetchInsight(mapped)
+      showToast('Analytics synced.')
+    } catch {
+      showToast('Sync failed. Try again.', true)
+    } finally {
+      setSyncing(false)
+    }
   }
 
   return (
     <div>
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed top-4 right-4 z-50 border font-mono text-sm px-4 py-3 rounded ${
+            toast.error
+              ? 'bg-anta-surface border-red-400/40 text-red-400'
+              : 'bg-anta-surface border-anta-accent text-anta-accent'
+          }`}
+        >
+          {toast.msg}
+        </div>
+      )}
+
       <div className="flex items-center justify-between mb-6">
         <h1 className="font-syne text-xl font-bold text-anta-text">Analytics</h1>
         <div className="flex items-center gap-3">
@@ -162,12 +183,18 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-4 gap-4 mb-8">
-        <StatCard label="Total Posts" value={stats.totalPosts} />
-        <StatCard label="Total Reach" value={stats.totalReach.toLocaleString()} />
-        <StatCard label="Total Saves" value={stats.totalSaves.toLocaleString()} />
-        <StatCard label="Avg Saves/Post" value={stats.avgSaves} />
-      </div>
+      {!stats ? (
+        <div className="grid grid-cols-4 gap-4 mb-8">
+          {[...Array(4)].map((_, i) => <SkeletonBlock key={i} className="h-24" />)}
+        </div>
+      ) : (
+        <div className="grid grid-cols-4 gap-4 mb-8">
+          <StatCard label="Total Posts" value={stats.totalPosts} />
+          <StatCard label="Total Reach" value={stats.totalReach.toLocaleString()} />
+          <StatCard label="Total Saves" value={stats.totalSaves.toLocaleString()} />
+          <StatCard label="Avg Saves/Post" value={stats.avgSaves} />
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-6 mb-6">
         {/* Top posts */}
@@ -175,7 +202,11 @@ export default function AnalyticsPage() {
           <p className="font-mono text-xs text-anta-muted uppercase tracking-wider mb-4">
             Top Posts by Saves
           </p>
-          {stats.topPosts.length === 0 ? (
+          {!stats ? (
+            <div className="space-y-3">
+              {[...Array(3)].map((_, i) => <SkeletonBlock key={i} className="h-6" />)}
+            </div>
+          ) : stats.topPosts.length === 0 ? (
             <p className="text-anta-muted font-mono text-xs">No posted content yet</p>
           ) : (
             <div className="space-y-3">
@@ -202,22 +233,28 @@ export default function AnalyticsPage() {
           <p className="font-mono text-xs text-anta-muted uppercase tracking-wider mb-4">
             Post Type Breakdown
           </p>
-          <div className="space-y-4">
-            {stats.typeBreakdown.map(({ type, count, avgSaves }) => (
-              <div key={type} className="flex items-center gap-3">
-                <span className="text-anta-muted">{TYPE_ICONS[type]}</span>
-                <span className="font-mono text-xs text-anta-text capitalize w-20">{type}</span>
-                <span className="font-mono text-xs text-anta-muted">{count} posts</span>
-                <div className="flex-1 h-1 bg-anta-border rounded overflow-hidden">
-                  <div
-                    className="h-full bg-anta-accent rounded"
-                    style={{ width: `${Math.min(100, avgSaves * 5)}%` }}
-                  />
+          {!stats ? (
+            <div className="space-y-4">
+              {[...Array(3)].map((_, i) => <SkeletonBlock key={i} className="h-6" />)}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {stats.typeBreakdown.map(({ type, count, avgSaves }) => (
+                <div key={type} className="flex items-center gap-3">
+                  <span className="text-anta-muted">{TYPE_ICONS[type]}</span>
+                  <span className="font-mono text-xs text-anta-text capitalize w-20">{type}</span>
+                  <span className="font-mono text-xs text-anta-muted">{count} posts</span>
+                  <div className="flex-1 h-1 bg-anta-border rounded overflow-hidden">
+                    <div
+                      className="h-full bg-anta-accent rounded"
+                      style={{ width: `${Math.min(100, avgSaves * 5)}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-xs text-anta-muted">{avgSaves} avg saves</span>
                 </div>
-                <span className="font-mono text-xs text-anta-muted">{avgSaves} avg saves</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -226,9 +263,16 @@ export default function AnalyticsPage() {
         <p className="font-mono text-xs text-anta-accent uppercase tracking-wider mb-3">
           AI Insight
         </p>
-        <p className="text-anta-text text-sm leading-relaxed">
-          {insight || 'Generating insight...'}
-        </p>
+        {insightLoading ? (
+          <div className="space-y-2">
+            <SkeletonBlock className="h-4 w-full" />
+            <SkeletonBlock className="h-4 w-4/5" />
+          </div>
+        ) : (
+          <p className="text-anta-text text-sm leading-relaxed">
+            {insight || 'No insight yet.'}
+          </p>
+        )}
       </div>
     </div>
   )

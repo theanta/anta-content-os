@@ -2,7 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { PostType, GeneratedContent, CarouselSlide } from '@/types'
+import { Platform, PostType, GeneratedContent, CarouselSlide } from '@/types'
 import { Zap, AlertCircle } from 'lucide-react'
 
 const POST_TIMES: Record<number, string[]> = {
@@ -15,6 +15,27 @@ const POST_TIMES: Record<number, string[]> = {
   6: ['11:00 AM', '3:00 PM', '7:00 PM'],
 }
 
+const INSTAGRAM_TYPES: PostType[] = ['carousel', 'reel', 'single']
+const LINKEDIN_TYPES: PostType[] = ['text_post', 'carousel', 'article', 'single']
+
+function InstagramIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2" width="20" height="20" rx="5" ry="5"/>
+      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
+      <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/>
+    </svg>
+  )
+}
+
+function LinkedInIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/>
+    </svg>
+  )
+}
+
 function SkeletonBlock({ className }: { className?: string }) {
   return (
     <div className={`bg-anta-highlight animate-pulse rounded ${className}`} />
@@ -23,6 +44,7 @@ function SkeletonBlock({ className }: { className?: string }) {
 
 function DashboardInner() {
   const searchParams = useSearchParams()
+  const [platform, setPlatform] = useState<Platform>('instagram')
   const [topic, setTopic] = useState('')
   const [postType, setPostType] = useState<PostType>('carousel')
   const [loading, setLoading] = useState(false)
@@ -36,9 +58,20 @@ function DashboardInner() {
   useEffect(() => {
     const t = searchParams.get('topic')
     const type = searchParams.get('type') as PostType | null
+    const plat = searchParams.get('platform') as Platform | null
     if (t) setTopic(decodeURIComponent(t))
-    if (type && ['carousel', 'reel', 'single'].includes(type)) setPostType(type)
+    if (plat && ['instagram', 'linkedin'].includes(plat)) setPlatform(plat)
+    if (type) {
+      const allTypes: PostType[] = [...INSTAGRAM_TYPES, ...LINKEDIN_TYPES]
+      if (allTypes.includes(type)) setPostType(type)
+    }
   }, [searchParams])
+
+  // Reset postType to platform default when switching platforms
+  useEffect(() => {
+    setPostType(platform === 'instagram' ? 'carousel' : 'text_post')
+    setContent(null)
+  }, [platform])
 
   function showToast(msg: string) {
     setToast(msg)
@@ -52,43 +85,16 @@ function DashboardInner() {
     setContent(null)
 
     try {
-      const [captionRes, slidesRes, scriptRes, hashtagsRes] = await Promise.all([
-        fetch('/api/generate/caption', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic }),
-        }),
-        fetch('/api/generate/slides', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic }),
-        }),
-        fetch('/api/generate/reel-script', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic }),
-        }),
-        fetch('/api/generate/hashtags', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic }),
-        }),
-      ])
-
-      const [caption, slides, reelScript, hashtags] = await Promise.all([
-        captionRes.json(),
-        slidesRes.json(),
-        scriptRes.json(),
-        hashtagsRes.json(),
-      ])
-
-      setContent({
-        caption: caption.result,
-        carouselSlides: slides.result,
-        reelScript: reelScript.result,
-        hashtags: hashtags.result,
-        postType,
+      const res = await fetch('/api/generate/all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic, platform, postType }),
       })
+
+      if (!res.ok) throw new Error(await res.text())
+      const { caption, carouselSlides, reelScript, hashtags } = await res.json()
+
+      setContent({ caption, carouselSlides, reelScript, hashtags, postType, platform })
     } catch {
       setError('Generation failed. Check your GROQ_API_KEY and try again.')
     } finally {
@@ -113,6 +119,7 @@ function DashboardInner() {
           carousel_slides: content.carouselSlides,
           reel_script: content.reelScript,
           post_type: postType,
+          platform,
         }),
       })
 
@@ -124,22 +131,24 @@ function DashboardInner() {
         body: JSON.stringify({ status: 'scheduled', scheduled_at: scheduledAt }),
       })
 
-      if (postType === 'carousel') {
-        showToast('Generating carousel images...')
-        fetch('/api/generate-carousel', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slides: content.carouselSlides, postId: post.id }),
-        }).catch(() => showToast('Image generation failed. Try again.'))
-      }
+      if (platform === 'instagram') {
+        if (postType === 'carousel') {
+          showToast('Generating carousel images...')
+          fetch('/api/generate-carousel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slides: content.carouselSlides, postId: post.id }),
+          }).catch(() => showToast('Image generation failed. Try again.'))
+        }
 
-      if (postType === 'single') {
-        showToast('Generating post image...')
-        fetch('/api/generate-post', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic, caption: content.caption, postId: post.id }),
-        }).catch(() => showToast('Image generation failed. Try again.'))
+        if (postType === 'single') {
+          showToast('Generating post image...')
+          fetch('/api/generate-post', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topic, caption: content.caption, postId: post.id }),
+          }).catch(() => showToast('Image generation failed. Try again.'))
+        }
       }
 
       showToast('Post scheduled successfully!')
@@ -151,6 +160,14 @@ function DashboardInner() {
   }
 
   const todayTimes = POST_TIMES[new Date().getDay()]
+  const availableTypes = platform === 'instagram' ? INSTAGRAM_TYPES : LINKEDIN_TYPES
+
+  const contentLabel = platform === 'linkedin'
+    ? (postType === 'article' ? 'Article Outline' : 'Post Copy')
+    : 'Caption'
+
+  const slidesLabel = platform === 'linkedin' ? 'Document Slides' : 'Slides'
+  const hashtagNote = platform === 'linkedin' ? '5 focused professional hashtags' : `${content?.hashtags?.length ?? 0} hashtags`
 
   return (
     <div className="flex gap-6 h-full relative">
@@ -163,6 +180,38 @@ function DashboardInner() {
 
       {/* Left panel */}
       <div className="w-2/5 flex flex-col gap-5">
+
+        {/* Platform toggle */}
+        <div>
+          <label className="block font-mono text-xs text-anta-muted mb-2 uppercase tracking-wider">
+            Platform
+          </label>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setPlatform('instagram')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 font-mono text-xs rounded border transition-colors ${
+                platform === 'instagram'
+                  ? 'border-anta-accent text-anta-accent bg-anta-highlight'
+                  : 'border-anta-border text-anta-muted hover:border-anta-muted'
+              }`}
+            >
+              <InstagramIcon size={13} />
+              Instagram
+            </button>
+            <button
+              onClick={() => setPlatform('linkedin')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 font-mono text-xs rounded border transition-colors ${
+                platform === 'linkedin'
+                  ? 'border-[#0A66C2] text-[#0A66C2] bg-[#0A66C2]/10'
+                  : 'border-anta-border text-anta-muted hover:border-anta-muted'
+              }`}
+            >
+              <LinkedInIcon size={13} />
+              LinkedIn
+            </button>
+          </div>
+        </div>
+
         <div>
           <label className="block font-mono text-xs text-anta-muted mb-2 uppercase tracking-wider">
             Topic
@@ -170,7 +219,11 @@ function DashboardInner() {
           <textarea
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
-            placeholder="e.g. Why most AI pipelines break at scale"
+            placeholder={
+              platform === 'linkedin'
+                ? 'e.g. Why most engineering teams ship slower after adding AI tools'
+                : 'e.g. Why most AI pipelines break at scale'
+            }
             rows={3}
             className="w-full bg-anta-surface border border-anta-border rounded p-3 text-anta-text text-sm resize-none focus:outline-none focus:border-anta-accent placeholder:text-anta-muted"
           />
@@ -180,18 +233,20 @@ function DashboardInner() {
           <label className="block font-mono text-xs text-anta-muted mb-2 uppercase tracking-wider">
             Post Type
           </label>
-          <div className="flex gap-2">
-            {(['carousel', 'reel', 'single'] as PostType[]).map((type) => (
+          <div className="flex gap-2 flex-wrap">
+            {availableTypes.map((type) => (
               <button
                 key={type}
                 onClick={() => setPostType(type)}
                 className={`flex-1 py-2 font-mono text-xs rounded border transition-colors ${
                   postType === type
-                    ? 'border-anta-accent text-anta-accent bg-anta-highlight'
+                    ? platform === 'linkedin'
+                      ? 'border-[#0A66C2] text-[#0A66C2] bg-[#0A66C2]/10'
+                      : 'border-anta-accent text-anta-accent bg-anta-highlight'
                     : 'border-anta-border text-anta-muted hover:border-anta-muted'
                 }`}
               >
-                {type.toUpperCase()}
+                {type === 'text_post' ? 'TEXT' : type === 'article' ? 'ARTICLE' : type.toUpperCase()}
               </button>
             ))}
           </div>
@@ -200,11 +255,15 @@ function DashboardInner() {
         <button
           onClick={handleGenerate}
           disabled={loading || !topic.trim()}
-          className="w-full py-3 bg-anta-accent text-black font-mono text-sm font-bold rounded hover:bg-opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+          className={`w-full py-3 font-mono text-sm font-bold rounded hover:bg-opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity ${
+            platform === 'linkedin'
+              ? 'bg-[#0A66C2] text-white'
+              : 'bg-anta-accent text-black'
+          }`}
         >
           <span className="flex items-center justify-center gap-2">
             <Zap size={16} />
-            {loading ? 'Generating...' : 'Generate'}
+            {loading ? 'Generating...' : `Generate ${platform === 'linkedin' ? 'LinkedIn' : 'Instagram'} Content`}
           </span>
         </button>
 
@@ -249,19 +308,32 @@ function DashboardInner() {
 
         {!loading && content && (
           <>
-            {/* Caption */}
+            {/* Platform badge */}
+            <div className="flex items-center gap-2">
+              {content.platform === 'linkedin' ? (
+                <span className="flex items-center gap-1.5 font-mono text-xs text-[#0A66C2] bg-[#0A66C2]/10 border border-[#0A66C2]/30 rounded px-2 py-1">
+                  <LinkedInIcon size={11} /> LinkedIn Content
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 font-mono text-xs text-anta-accent bg-anta-accent/10 border border-anta-accent/30 rounded px-2 py-1">
+                  <InstagramIcon size={11} /> Instagram Content
+                </span>
+              )}
+            </div>
+
+            {/* Caption / Post copy */}
             <div className="bg-anta-surface border border-anta-border rounded p-4">
-              <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">Caption</p>
+              <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">{contentLabel}</p>
               <p className="text-anta-text text-sm whitespace-pre-line leading-relaxed">
                 {content.caption}
               </p>
             </div>
 
-            {/* Carousel slides */}
-            {postType === 'carousel' && (content.carouselSlides?.length ?? 0) > 0 && (
+            {/* Carousel / Document slides */}
+            {(postType === 'carousel') && (content.carouselSlides?.length ?? 0) > 0 && (
               <div>
                 <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">
-                  Slides ({content.carouselSlides.length})
+                  {slidesLabel} ({content.carouselSlides.length})
                 </p>
                 <div className="flex gap-3 overflow-x-auto pb-2">
                   {content.carouselSlides.map((slide: CarouselSlide) => (
@@ -269,7 +341,7 @@ function DashboardInner() {
                       key={slide.slideNumber}
                       className="min-w-[200px] bg-anta-surface border border-anta-border rounded p-4 flex-shrink-0"
                     >
-                      <p className="font-mono text-xs text-anta-accent mb-1">
+                      <p className={`font-mono text-xs mb-1 ${platform === 'linkedin' ? 'text-[#0A66C2]' : 'text-anta-accent'}`}>
                         {String(slide.slideNumber).padStart(2, '0')}
                       </p>
                       <p className="text-anta-text text-sm font-bold mb-2">{slide.title}</p>
@@ -280,8 +352,8 @@ function DashboardInner() {
               </div>
             )}
 
-            {/* Reel script */}
-            {postType === 'reel' && (
+            {/* Reel script (Instagram only) */}
+            {platform === 'instagram' && postType === 'reel' && (
               <div className="bg-anta-surface border border-anta-border rounded p-4">
                 <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">
                   Reel Script
@@ -295,7 +367,7 @@ function DashboardInner() {
             {/* Hashtags */}
             <div className="bg-anta-surface border border-anta-border rounded p-4">
               <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">
-                Hashtags ({content.hashtags?.length ?? 0})
+                Hashtags ({hashtagNote})
               </p>
               <div className="flex flex-wrap gap-2">
                 {content.hashtags?.map((tag: string) => (
@@ -312,7 +384,7 @@ function DashboardInner() {
             {/* Schedule */}
             <div className="bg-anta-surface border border-anta-border rounded p-4">
               <p className="font-mono text-xs text-anta-muted mb-3 uppercase tracking-wider">
-                Schedule
+                Schedule to Calendar
               </p>
               <div className="flex gap-3 mb-4">
                 <input
@@ -331,7 +403,11 @@ function DashboardInner() {
               <button
                 onClick={handleApproveAndSchedule}
                 disabled={saving || !scheduleDate || !scheduleTime}
-                className="w-full py-3 bg-anta-accent text-black font-mono text-sm font-bold rounded hover:bg-opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                className={`w-full py-3 font-mono text-sm font-bold rounded hover:bg-opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity ${
+                  platform === 'linkedin'
+                    ? 'bg-[#0A66C2] text-white'
+                    : 'bg-anta-accent text-black'
+                }`}
               >
                 {saving ? 'Saving...' : 'Approve & Schedule'}
               </button>
